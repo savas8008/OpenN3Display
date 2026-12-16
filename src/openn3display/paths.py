@@ -130,6 +130,17 @@ def find_zadig() -> str:
     return ""
 
 
+def find_wdi_simple() -> str:
+    """Locate bundled `wdi-simple.exe` (libwdi) for silent one-click MI_04 WinUSB bind."""
+    for cand in _portable_bin_candidates("wdi-simple.exe"):
+        if cand.is_file():
+            return str(cand)
+    repo_cand = resource_root() / "host" / "tools" / "wdi-simple.exe"
+    if repo_cand.is_file():
+        return str(repo_cand)
+    return ""
+
+
 def find_opendji_root(preferred: str = "") -> str:
     """Locate OpenDJI root containing `tools/root/vendor_push.py` (bundled portable folder first)."""
     if preferred and (Path(preferred) / "tools" / "root" / "vendor_push.py").is_file():

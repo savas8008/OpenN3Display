@@ -14,7 +14,10 @@ dist/
 
 # Runtime logs & captures
 *.csv
-host/tools/
+host/tools/*
+!host/tools/wdi-simple.exe
+!host/tools/SHA256SUMS.txt
+!host/tools/wdi-simple-BUILD.md
 *.log
 *.h264
 fast_err.log

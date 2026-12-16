@@ -17,7 +17,21 @@ from typing import Callable
 from .compat import check_device_compatibility
 from .config import StreamConfig
 from .elf_validate import ElfValidationError, validate_executable
-from .paths import bundled_launcher_sh, bundled_video0_rx, find_adb, find_opendji_root, find_zadig
+from .paths import (
+    bundled_launcher_sh,
+    bundled_video0_rx,
+    find_adb,
+    find_opendji_root,
+    find_wdi_simple,
+    find_zadig,
+)
+
+# SHA-256 of host/tools/wdi-simple.exe (libwdi 30df0c0, x64, WinUSB co-installers embedded).
+# Rebuild steps and source correspondence: host/tools/wdi-simple-BUILD.md
+WDI_SIMPLE_SHA256 = "6d15412aa9b525f243454d8280c679c02e7ced4e058e495946ff9a7210ba2d68"
+DJI_USB_VID = "2CA3"
+MI04_DEFAULT_PID = "0020"
+MI04_INTERFACE = 4
 
 DEVICE_SCRATCH = "/data/local/tmp/odji"
 DEVICE_LAUNCHER = f"{DEVICE_SCRATCH}/run_pcd_exp.sh"
@@ -700,33 +714,211 @@ class DeviceController:
             return False, (r.stderr or r.stdout or f"Run as Administrator to assign static IP on '{target}'").strip()
         return True, f"Assigned {ip}/24 to '{target}'"
 
-    def check_mi04_driver(self) -> tuple[str, str]:
-        """Check whether DJI Goggles N3 USB interface MI_04 has WinUSB bound on Windows."""
+    def _detect_mi04(self) -> tuple[str, str, str, str]:
+        """Return (state, pid, service, detail) for the goggles' MI_04 interface.
+
+        PID-agnostic: the goggles can enumerate with different product ids depending on
+        USB mode, so any `VID_2CA3&PID_xxxx&MI_04` matches. `state` is 'ok' (WinUSB bound),
+        'needs_driver', 'disconnected' or 'unsupported'; `pid` is the 4-hex-digit product
+        id currently enumerated (lowercase, e.g. '0020') or ''.
+        """
         if sys.platform != "win32":
-            return "unsupported", "Windows only"
+            return "unsupported", "", "", "Windows only"
         ps_cmd = (
             "$d = Get-PnpDevice -PresentOnly -ErrorAction SilentlyContinue | "
-            "Where-Object { $_.InstanceId -match 'VID_2CA3&PID_0020&MI_04' } | Select-Object -First 1; "
+            f"Where-Object {{ $_.InstanceId -match 'VID_{DJI_USB_VID}&PID_[0-9A-Fa-f]{{4}}&MI_0{MI04_INTERFACE}' }} | "
+            "Select-Object -First 1; "
             "if (-not $d) { Write-Output 'DISCONNECTED'; exit 0 }; "
             "$svc = (Get-PnpDeviceProperty -InstanceId $d.InstanceId -KeyName 'DEVPKEY_Device_Service' -ErrorAction SilentlyContinue).Data; "
             "$prv = (Get-PnpDeviceProperty -InstanceId $d.InstanceId -KeyName 'DEVPKEY_Device_DriverProvider' -ErrorAction SilentlyContinue).Data; "
-            "Write-Output \"FOUND|$svc|$prv|$($d.Status)\""
+            "Write-Output \"FOUND|$($d.InstanceId)|$svc|$prv|$($d.Status)\""
         )
         try:
             r = self._run(["powershell", "-NoProfile", "-Command", ps_cmd], timeout=8.0)
         except Exception as exc:
-            return "needs_driver", f"Check failed: {exc}"
-        out = (r.stdout or "").strip()
+            return "needs_driver", "", "", f"Check failed: {exc}"
+        return self._parse_mi04_probe((r.stdout or "").strip())
+
+    @staticmethod
+    def _parse_mi04_probe(out: str) -> tuple[str, str, str, str]:
+        """Parse the PowerShell MI_04 probe output into (state, pid, service, detail)."""
         if not out or out == "DISCONNECTED":
-            return "disconnected", "N3 not connected over USB (ensure OTG Wired Connection is OFF)"
+            return "disconnected", "", "", "N3 not connected over USB (ensure OTG Wired Connection is OFF)"
         if out.startswith("FOUND|"):
             parts = out.split("|")
-            svc = parts[1] if len(parts) > 1 else ""
-            prv = parts[2] if len(parts) > 2 else ""
+            instance = parts[1] if len(parts) > 1 else ""
+            svc = parts[2] if len(parts) > 2 else ""
+            prv = parts[3] if len(parts) > 3 else ""
+            m = re.search(r"PID_([0-9A-Fa-f]{4})", instance)
+            pid = m.group(1).lower() if m else ""
             if svc.lower() == "winusb":
-                return "ok", f"WinUSB ready (provider={prv or 'Windows'})"
-            return "needs_driver", f"MI_04 bound to '{svc or 'none'}' (needs WinUSB for session ADB trigger)"
-        return "needs_driver", out
+                return "ok", pid, svc, f"WinUSB ready (PID {pid or '?'}, provider={prv or 'Windows'})"
+            return "needs_driver", pid, svc, (
+                f"MI_04 (PID {pid or '?'}) bound to '{svc or 'none'}' (needs WinUSB for session ADB trigger)"
+            )
+        return "needs_driver", "", "", out
+
+    def check_mi04_driver(self) -> tuple[str, str]:
+        """Check whether DJI Goggles N3 USB interface MI_04 has WinUSB bound on Windows."""
+        state, _pid, _svc, detail = self._detect_mi04()
+        return state, detail
+
+    def install_mi04_winusb(self, allow_zadig_fallback: bool = True) -> tuple[bool, str]:
+        """Bind WinUSB to the goggles' MI_04 interface.
+
+        Tries the bundled, SHA-256-pinned libwdi `wdi-simple.exe` first (one UAC prompt,
+        no further interaction). Falls back to launching Zadig only if wdi-simple is
+        missing or fails; a declined UAC prompt does not trigger the fallback.
+        """
+        state, pid, _svc, detail = self._detect_mi04()
+        if state == "ok":
+            return True, f"Already configured: {detail}"
+        if state in ("disconnected", "unsupported"):
+            return False, detail
+        if not pid:
+            pid = MI04_DEFAULT_PID
+
+        wdi = find_wdi_simple()
+        if wdi:
+            ok, msg, user_cancelled = self._run_wdi_simple(wdi, pid)
+            if ok or user_cancelled:
+                return ok, msg
+            self._log(f"Silent WinUSB bind failed ({msg}); falling back to Zadig...")
+        else:
+            self._log("wdi-simple.exe not found; falling back to Zadig...")
+
+        if allow_zadig_fallback:
+            return self.launch_mi04_driver_installer()
+        return False, "Silent WinUSB setup unavailable and Zadig fallback disabled"
+
+    # libwdi return codes (libwdi.h `enum wdi_error`) for readable failure messages.
+    _WDI_ERRORS = {
+        -1: "IO", -2: "INVALID_PARAM", -3: "ACCESS", -4: "NO_DEVICE", -5: "NOT_FOUND",
+        -6: "BUSY", -7: "TIMEOUT", -8: "OVERFLOW", -9: "PENDING_INSTALLATION",
+        -10: "INTERRUPTED", -11: "RESOURCE", -12: "NOT_SUPPORTED", -13: "EXISTS",
+        -14: "USER_CANCEL", -15: "NEEDS_ADMIN", -16: "WOW64", -17: "INF_SYNTAX",
+        -18: "CAT_MISSING", -19: "UNSIGNED", -99: "OTHER",
+    }
+
+    @staticmethod
+    def _wdi_simple_params(pid: str, dest: str) -> str:
+        """Command line for wdi-simple: VID 2CA3 / PID / interface 4 / WinUSB (type 0)."""
+        if not re.fullmatch(r"[0-9A-Fa-f]{4}", pid):
+            raise ValueError(f"invalid USB PID: {pid!r}")
+        return (
+            f'--name "DJI Goggles N3 (MI_04)" --vid 0x{DJI_USB_VID} --pid 0x{pid.lower()} '
+            f'--iid {MI04_INTERFACE} --type 0 --dest "{dest}"'
+        )
+
+    def _run_wdi_simple(self, wdi_exe: str, pid: str) -> tuple[bool, str, bool]:
+        """Run wdi-simple.exe elevated, wait for it, then verify MI_04 is on WinUSB.
+
+        Returns (ok, message, user_cancelled_uac).
+        """
+        if sys.platform != "win32":
+            return False, "Windows only", False
+        import ctypes
+        import shutil
+        from ctypes import wintypes
+
+        # Pin: verify the bundled exe immediately before the elevated launch.
+        try:
+            got = hashlib.sha256(Path(wdi_exe).read_bytes()).hexdigest().lower()
+        except OSError as exc:
+            return False, f"cannot read wdi-simple: {exc}", False
+        if got != WDI_SIMPLE_SHA256:
+            return False, (
+                f"wdi-simple SHA-256 mismatch at {wdi_exe}: "
+                f"expected {WDI_SIMPLE_SHA256[:12]}, got {got[:12]}"
+            ), False
+
+        # libwdi extracts the INF/CAT/co-installers here; never the elevated process's cwd.
+        dest = tempfile.mkdtemp(prefix="openn3display_winusb_")
+        params = self._wdi_simple_params(pid, dest)
+
+        class SHELLEXECUTEINFOW(ctypes.Structure):
+            _fields_ = [
+                ("cbSize", wintypes.DWORD),
+                ("fMask", ctypes.c_ulong),
+                ("hwnd", wintypes.HWND),
+                ("lpVerb", wintypes.LPCWSTR),
+                ("lpFile", wintypes.LPCWSTR),
+                ("lpParameters", wintypes.LPCWSTR),
+                ("lpDirectory", wintypes.LPCWSTR),
+                ("nShow", ctypes.c_int),
+                ("hInstApp", wintypes.HINSTANCE),
+                ("lpIDList", ctypes.c_void_p),
+                ("lpClass", wintypes.LPCWSTR),
+                ("hkeyClass", wintypes.HKEY),
+                ("dwHotKey", wintypes.DWORD),
+                ("hIconOrMonitor", wintypes.HANDLE),
+                ("hProcess", wintypes.HANDLE),
+            ]
+
+        shell32 = ctypes.WinDLL("shell32", use_last_error=True)
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        # Explicit prototypes: without them ctypes passes HANDLEs as 32-bit ints on x64.
+        shell32.ShellExecuteExW.argtypes = [ctypes.POINTER(SHELLEXECUTEINFOW)]
+        shell32.ShellExecuteExW.restype = wintypes.BOOL
+        kernel32.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+        kernel32.WaitForSingleObject.restype = wintypes.DWORD
+        kernel32.GetExitCodeProcess.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
+        kernel32.GetExitCodeProcess.restype = wintypes.BOOL
+        kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+        kernel32.CloseHandle.restype = wintypes.BOOL
+
+        SEE_MASK_NOCLOSEPROCESS = 0x00000040
+        SEE_MASK_NOASYNC = 0x00000100
+        SW_HIDE = 0
+        ERROR_CANCELLED = 1223
+        WAIT_OBJECT_0 = 0x00000000
+        WAIT_TIMEOUT = 0x00000102
+
+        sei = SHELLEXECUTEINFOW()
+        sei.cbSize = ctypes.sizeof(sei)
+        sei.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC
+        sei.lpVerb = "runas"
+        sei.lpFile = wdi_exe
+        sei.lpParameters = params
+        sei.lpDirectory = dest
+        sei.nShow = SW_HIDE
+
+        self._log(f"Binding WinUSB to MI_04 (PID {pid}) via wdi-simple (one Administrator prompt)...")
+        try:
+            if not shell32.ShellExecuteExW(ctypes.byref(sei)):
+                err = ctypes.get_last_error()
+                if err == ERROR_CANCELLED:
+                    return False, "Administrator (UAC) prompt was declined; WinUSB not installed", True
+                return False, f"ShellExecuteEx failed (error {err})", False
+            if not sei.hProcess:
+                return False, "elevated wdi-simple process did not start", False
+            try:
+                rc = kernel32.WaitForSingleObject(sei.hProcess, 180_000)
+                if rc == WAIT_TIMEOUT:
+                    return False, "wdi-simple timed out after 180 s", False
+                if rc != WAIT_OBJECT_0:
+                    return False, f"waiting for wdi-simple failed (rc={rc})", False
+                code = wintypes.DWORD(0)
+                if not kernel32.GetExitCodeProcess(sei.hProcess, ctypes.byref(code)):
+                    return False, f"GetExitCodeProcess failed (error {ctypes.get_last_error()})", False
+            finally:
+                kernel32.CloseHandle(sei.hProcess)
+        finally:
+            shutil.rmtree(dest, ignore_errors=True)
+
+        exit_code = ctypes.c_int32(code.value).value  # libwdi errors are negative
+        if exit_code != 0:
+            name = self._WDI_ERRORS.get(exit_code, "UNKNOWN")
+            return False, f"wdi-simple failed: WDI_ERROR_{name} ({exit_code})", False
+
+        # Windows re-enumerates the interface after the driver swap; give it a moment.
+        detail = ""
+        for _ in range(10):
+            state, _pid, _svc, detail = self._detect_mi04()
+            if state == "ok":
+                return True, f"WinUSB installed on MI_04 without Zadig ({detail})", False
+            time.sleep(1.0)
+        return False, f"wdi-simple reported success but MI_04 is still not on WinUSB ({detail})", False
 
     def launch_mi04_driver_installer(self) -> tuple[bool, str]:
         """Verify MI_04 WinUSB status or launch verified Zadig 2.9 elevated for MI_04 setup."""

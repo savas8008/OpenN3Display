@@ -19,6 +19,7 @@ OpenN3Display's original source code (Python host GUI/CLI in `src/openn3display/
 | **`bin/ffmpeg.exe`** (Portable ZIP only, unmodified subprocess) | LGPL-2.1+ / GPL-3.0 (Gyan.dev full build) | https://ffmpeg.org · https://www.gyan.dev/ffmpeg/builds/ |
 | **`bin/adb.exe`, `AdbWinApi.dll`, `AdbWinUsbApi.dll`** (Portable ZIP only) | Apache-2.0 | https://developer.android.com/tools/releases/platform-tools |
 | **`bin/zadig-2.9.exe`** (Portable ZIP only, SHA-256 verified subprocess) | **GPL-3.0** (`pbatard/libwdi v1.5.1`) | https://github.com/pbatard/libwdi/releases/tag/v1.5.1 |
+| **`host/tools/wdi-simple.exe` → `bin/wdi-simple.exe`** (SHA-256 verified elevated subprocess) | **LGPL-3.0** (`pbatard/libwdi` commit `30df0c0`, statically linked); embeds Microsoft WDK 8 redistributable `WdfCoInstaller01011.dll` + `winusbcoinstaller2.dll` (Microsoft-signed, WDK redistribution terms) | https://github.com/pbatard/libwdi/tree/30df0c0e051b0132c4b9ebed8c054bc8eb3aaaec · build steps: `host/tools/wdi-simple-BUILD.md` |
 | **PyUSB & `libusb-package` / `libusb-1.0.dll`** | BSD-3-Clause / LGPL-2.1 | https://github.com/pyusb/pyusb · https://libusb.info |
 
 For full research citations and prior-art attributions, see `docs/REFERENCES.md`.

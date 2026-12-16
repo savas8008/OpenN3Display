@@ -1730,14 +1730,14 @@ class OpenN3DisplayApp(tk.Tk):
         cfg = self.cfg
 
         def work() -> None:
-            ok, msg = DeviceController(cfg, on_log=self._log).launch_mi04_driver_installer()
+            ok, msg = DeviceController(cfg, on_log=self._log).install_mi04_winusb()
             if ok:
                 self._safe_after(0, lambda m=msg: messagebox.showinfo("USB Driver (MI_04 WinUSB)", m))
             else:
                 self._safe_after(0, lambda m=msg: messagebox.showwarning("USB Driver (MI_04 WinUSB)", m))
 
         self._run_serialized_device_op(
-            "USB DRIVER...", work, "Checking / launching USB Driver (MI_04)...", refresh_after=True
+            "USB DRIVER...", work, "Checking / installing WinUSB on MI_04...", refresh_after=True
         )
 
     def _on_assign_rndis(self) -> None:

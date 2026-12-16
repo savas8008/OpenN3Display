@@ -2,6 +2,12 @@
 
 All notable changes to **OpenN3Display** are documented in this file.
 
+## [Unreleased]
+
+- `USB Driver (MI_04)` now installs WinUSB without Zadig. A bundled, SHA-256-pinned libwdi `wdi-simple.exe` runs after one Administrator prompt. If it is missing or fails, the app falls back to Zadig. A declined prompt does not trigger the fallback. Build steps and hashes: `host/tools/wdi-simple-BUILD.md`.
+- MI_04 detection accepts any goggles PID (`VID_2CA3&PID_xxxx&MI_04`), not only `PID_0020`.
+- Not yet tested on Windows hardware.
+
 ## [0.3.4] — N3 Analog UX, Checklist Sync, Tuning & Safe Uninstall
 
 - Start now survives brief ADB disconnects. It launches once, checks a session-specific marker and polls the log and renderer for up to 60 seconds. The status card reads live daemon telemetry when the radio is busy.

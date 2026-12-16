@@ -521,3 +521,103 @@ def test_read_telemetry_parses_battery_voltage_and_soc_temp(monkeypatch):
     assert tel.battery_mv == 8314
     assert tel.soc_temp_c == pytest.approx(65.1, abs=0.05)
 
+
+
+# --- MI_04 WinUSB: PID-agnostic detection + silent wdi-simple install ---------
+
+import openn3display.device as device_mod  # noqa: E402
+
+_REPO = Path(__file__).resolve().parents[1]
+_WDI = _REPO / "host" / "tools" / "wdi-simple.exe"
+
+
+@pytest.mark.parametrize(
+    "out, state, pid",
+    [
+        ("DISCONNECTED", "disconnected", ""),
+        ("", "disconnected", ""),
+        (r"FOUND|USB\VID_2CA3&PID_0021&MI_04\7&1A&0&0004|WinUSB|Microsoft|OK", "ok", "0021"),
+        (r"FOUND|USB\VID_2CA3&PID_0020&MI_04\7&1A&0&0004||(Standard)|Error", "needs_driver", "0020"),
+        (r"FOUND|USB\VID_2CA3&PID_00AB&MI_04\x|usbccgp||OK", "needs_driver", "00ab"),
+    ],
+)
+def test_parse_mi04_probe_is_pid_agnostic(out, state, pid):
+    got_state, got_pid, _svc, _detail = DeviceController._parse_mi04_probe(out)
+    assert (got_state, got_pid) == (state, pid)
+
+
+def test_wdi_simple_params_name_dest_and_pid_validation():
+    params = DeviceController._wdi_simple_params("0021", r"C:\Temp\x y")
+    assert "--vid 0x2CA3 --pid 0x0021 --iid 4 --type 0" in params
+    assert '--name "DJI Goggles N3 (MI_04)"' in params
+    assert r'--dest "C:\Temp\x y"' in params
+    for bad in ("", "21", "00211", "00g1", '0020" --type 2'):
+        with pytest.raises(ValueError):
+            DeviceController._wdi_simple_params(bad, "C:\\t")
+
+
+def test_bundled_wdi_simple_sha_matches_pins():
+    assert _WDI.is_file()
+    got = hashlib.sha256(_WDI.read_bytes()).hexdigest()
+    assert got == device_mod.WDI_SIMPLE_SHA256
+    sums = (_REPO / "host" / "tools" / "SHA256SUMS.txt").read_text()
+    assert f"{got}  wdi-simple.exe" in sums
+    assert got.upper() in (_REPO / "build_exe.ps1").read_text()
+
+
+def _patch_install(monkeypatch, dev, wdi_result, wdi_path="C:\\wdi-simple.exe"):
+    zadig_calls: list[int] = []
+    monkeypatch.setattr(dev, "_detect_mi04", lambda: ("needs_driver", "0021", "", "x"))
+    monkeypatch.setattr(device_mod, "find_wdi_simple", lambda: wdi_path)
+    seen: dict[str, str] = {}
+
+    def fake_wdi(exe, pid):
+        seen["pid"] = pid
+        return wdi_result
+
+    monkeypatch.setattr(dev, "_run_wdi_simple", fake_wdi)
+    monkeypatch.setattr(
+        dev, "launch_mi04_driver_installer", lambda: (zadig_calls.append(1), (True, "zadig"))[1]
+    )
+    return zadig_calls, seen
+
+
+def test_install_mi04_winusb_silent_success_skips_zadig(monkeypatch):
+    dev = DeviceController(StreamConfig())
+    zadig, seen = _patch_install(monkeypatch, dev, (True, "WinUSB installed", False))
+    assert dev.install_mi04_winusb() == (True, "WinUSB installed")
+    assert seen["pid"] == "0021" and zadig == []
+
+
+def test_install_mi04_winusb_uac_declined_does_not_fall_back(monkeypatch):
+    dev = DeviceController(StreamConfig())
+    zadig, _ = _patch_install(monkeypatch, dev, (False, "declined", True))
+    ok, msg = dev.install_mi04_winusb()
+    assert (ok, msg) == (False, "declined") and zadig == []
+
+
+def test_install_mi04_winusb_failure_or_missing_falls_back_to_zadig(monkeypatch):
+    dev = DeviceController(StreamConfig())
+    zadig, _ = _patch_install(monkeypatch, dev, (False, "WDI_ERROR_IO", False))
+    assert dev.install_mi04_winusb() == (True, "zadig") and zadig == [1]
+
+    dev2 = DeviceController(StreamConfig())
+    zadig2, _ = _patch_install(monkeypatch, dev2, (True, "unused", False), wdi_path="")
+    assert dev2.install_mi04_winusb() == (True, "zadig") and zadig2 == [1]
+    assert dev2.install_mi04_winusb(allow_zadig_fallback=False)[0] is False
+
+
+def test_install_mi04_winusb_already_ok_or_disconnected(monkeypatch):
+    dev = DeviceController(StreamConfig())
+    monkeypatch.setattr(dev, "_detect_mi04", lambda: ("ok", "0020", "WinUSB", "ready"))
+    assert dev.install_mi04_winusb() == (True, "Already configured: ready")
+    monkeypatch.setattr(dev, "_detect_mi04", lambda: ("disconnected", "", "", "unplugged"))
+    assert dev.install_mi04_winusb() == (False, "unplugged")
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="runs the bundled Windows binary")
+def test_bundled_wdi_simple_runs_on_windows():
+    r = subprocess.run([str(_WDI), "--help"], capture_output=True, text=True, timeout=30)
+    assert r.returncode == 0
+    for flag in ("--vid", "--pid", "--iid", "--type", "--name", "--dest"):
+        assert flag in r.stdout

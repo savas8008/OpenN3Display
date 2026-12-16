@@ -125,6 +125,17 @@ try {
             Copy-Item $ZadigSrc (Join-Path $BinDir "zadig-2.9.exe") -Force
         }
 
+        $WdiSrc = Join-Path $Root "host\tools\wdi-simple.exe"
+        if (Test-Path $WdiSrc) {
+            $ExpectedWdiSha = "6D15412AA9B525F243454D8280C679C02E7CED4E058E495946FF9A7210BA2D68"
+            $GotWdiSha = (Get-FileHash -Path $WdiSrc -Algorithm SHA256).Hash.ToUpperInvariant()
+            if ($GotWdiSha -ne $ExpectedWdiSha) {
+                throw "wdi-simple SHA-256 mismatch at $WdiSrc (expected $ExpectedWdiSha, got $GotWdiSha)"
+            }
+            Write-Host "Bundling SHA-256-verified wdi-simple (silent MI_04 WinUSB installer) from $WdiSrc..."
+            Copy-Item $WdiSrc (Join-Path $BinDir "wdi-simple.exe") -Force
+        }
+
         $AdbDir = Split-Path -Parent $adbPath
         Write-Host "Bundling ADB + DLLs from $AdbDir..."
         foreach ($f in @("adb.exe", "AdbWinApi.dll", "AdbWinUsbApi.dll", "libwinpthread-1.dll")) {
