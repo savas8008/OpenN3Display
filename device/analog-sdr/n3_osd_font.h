@@ -1,7 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /*
- * n3_osd_font.h — the user's own font for the Betaflight and INAV flight OSD
- * on Goggles N3.
+ * n3_osd_font.h — another font for the Betaflight and INAV flight OSD on Goggles N3.
  * Part of mod_n3_menu.c.
  *
  * libew_gls.so draws the flight controller's OSD from one picture per canvas, a sheet
@@ -10,7 +9,11 @@
  * file is on the goggles, the engine gets a copy of DJI's description that points to
  * our pixels. Every other resource, and every surprise, is passed on unchanged.
  *
- * The files are made on the PC; no font is shipped:
+ * Each sheet has two possible files, the first good one counts:
+ *   osd_<sheet>.n3f     the user's own
+ *   n3_osd_<sheet>.n3f  shipped, made by tools/build_osd_fonts.py from INAV's font
+ * With a file named osd_font_off in the same folder DJI's font stays.
+ * The format of a font file:
  *   uint32 magic "N3OF", version, width, height, stream bytes, CRC-32 of the stream
  *   then the pixels as the engine's own compressed stream
  * A file is read once, when its sheet is first asked for: a new one needs a restart.
@@ -83,13 +86,13 @@ static void font_log(const struct font_slot *s, const char *what)
 }
 
 /* The checked file in memory (kept for good: the engine reads it at any time), or NULL. */
-static uint8_t *font_read(const struct font_slot *s)
+static uint8_t *font_read(const struct font_slot *s, const char *prefix)
 {
     char path[128];
     struct stat st;
     uint32_t head[6];
     uint8_t *stream = NULL;
-    snprintf(path, sizeof path, "%s%s", FONT_DIR, s->file);
+    snprintf(path, sizeof path, "%s%s%s", FONT_DIR, prefix, s->file);
     int fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
     if (fd < 0) return NULL;
     if (fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && read(fd, head, sizeof head) == (ssize_t)sizeof head &&
@@ -108,7 +111,7 @@ static uint8_t *font_read(const struct font_slot *s)
         free(stream);
         stream = NULL;
     }
-    if (!stream) font_log(s, "the file is damaged or of another size, DJI's font stays");
+    if (!stream) font_log(s, *prefix ? "the shipped file is damaged" : "the user's file is damaged or of another size");
     return stream;
 }
 
@@ -122,8 +125,19 @@ static int font_build(struct font_slot *s)
         font_log(s, "DJI's sheet is not the expected one, DJI's font stays");
         return 0;
     }
-    uint8_t *stream = font_read(s);
-    if (!stream) return 0;
+    char off[128];
+    snprintf(off, sizeof off, "%sosd_font_off", FONT_DIR);
+    if (access(off, F_OK) == 0) {
+        font_log(s, "switched off, DJI's font stays");
+        return 0;
+    }
+    uint8_t *stream = font_read(s, "");
+    const char *whose = stream ? "the user's font is in use" : "the shipped font is in use";
+    if (!stream) stream = font_read(s, "n3_");
+    if (!stream) {
+        font_log(s, "no font file, DJI's font stays");
+        return 0;
+    }
     s->sheet = *sheet;
     s->sheet.frame = &s->frame; /* zero: no opaque part, pixels from the start */
     s->sheet.pixels = s->sheet.pixels2 = stream;
@@ -132,7 +146,7 @@ static int font_build(struct font_slot *s)
     s->ours = *s->dji;
     s->ours.entries = &s->entry;
     s->ours.count = 1;
-    font_log(s, "the user's font is in use");
+    font_log(s, whose);
     return 1;
 }
 

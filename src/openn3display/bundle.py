@@ -34,6 +34,11 @@ ANALOG_FILES = (
     "mod_n3_menu.so",
     "n3_lk_load",
     "analog.stamp",
+    # The flight OSD fonts (n3_osd_font.h).
+    "n3_osd_inav_hd.n3f",
+    "n3_osd_inav_auto.n3f",
+    "n3_osd_bf_hd.n3f",
+    "n3_osd_bf_auto.n3f",
 )
 # Every bundle since v0.3.4 has these. An install without one of them is damaged;
 # an install that only lacks a later addition is just older.

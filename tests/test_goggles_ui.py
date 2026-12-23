@@ -6,12 +6,15 @@ from __future__ import annotations
 import os
 import re
 import shutil
+import struct
 import subprocess
+import zlib
 from pathlib import Path
 
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1] / "device" / "analog-sdr"
+PREBUILT = ROOT.parent / "prebuilt" / "analog"
 
 
 def _source(name: str) -> str:
@@ -356,3 +359,54 @@ def test_osd_font(tmp_path: Path) -> None:
 def test_osd_font_needs_the_checked_firmware() -> None:
     init = _function(_source("mod_n3_menu.c"), "mod_n3_menu_init")
     assert init.index("check_crash_guard()") < init.index("if (n3_firmware()) font_enable();")
+
+
+def _unpack_font(stream: bytes, want: int) -> bytes:
+    """The engine's LZW, written apart from the packer in tools/build_osd_fonts.py."""
+    out, table, width, last = bytearray(), {i: bytes([i]) for i in range(256)}, 9, b""
+    size, pos = 258, 0
+    while True:
+        at = pos >> 3
+        number = int.from_bytes(stream[at : at + 4], "little") >> (pos & 7)
+        code = number & ((1 << width) - 1)
+        pos += width
+        if code == 0x101:
+            break
+        if code == 0x100:
+            size, width, last = 258, 9, b""
+            continue
+        text = table[code] if code < 256 or code < size else last + last[:1]
+        if last:
+            table[size] = last + text[:1]
+            size += 1
+            if size == 1 << width and width < 12:
+                width += 1
+        out += text
+        last = text
+        assert len(out) <= want and size <= 4096
+    return bytes(out)
+
+
+@pytest.mark.parametrize("name, width, height, cells", [
+    ("inav_hd", 576, 1728, 512), ("inav_auto", 704, 2112, 512), ("bf_hd", 576, 540, 160), ("bf_auto", 704, 660, 160),
+])
+def test_shipped_osd_font(name: str, width: int, height: int, cells: int) -> None:
+    """Every shipped font has the size n3_osd_font.h wants, unpacks, and has a picture for the usual text."""
+    data = (PREBUILT / f"n3_osd_{name}.n3f").read_bytes()
+    magic, version, w, h, length, crc = struct.unpack_from("<4s5I", data)
+    assert (magic, version, w, h, length) == (b"N3OF", 1, width, height, len(data) - 24)
+    assert length % 4 == 0 and zlib.crc32(data[24:]) == crc
+    header = _source("n3_osd_font.h")
+    assert re.search(rf'"osd_{name}\.n3f",\s*\.width = {width}, \.height = {height} ', header)
+    pixels = _unpack_font(data[24:], width * height * 4)
+    assert len(pixels) == width * height * 4
+    cw, ch = width // 16, height // (cells // 16)
+
+    def visible(code: int) -> bool:
+        x, y = code % 16 * cw, code // 16 * ch
+        return any(any(pixels[((y + r) * width + x) * 4 + 3 : ((y + r) * width + x + cw) * 4 : 4]) for r in range(ch))
+
+    assert not visible(0x20)
+    assert all(visible(c) for c in range(0x21, 0x60))
+    if name.startswith("bf"):  # 0x79 (previous lap) is empty in DJI's font too
+        assert [c for c in range(1, 160) if not visible(c)] == [0x20, 0x79]

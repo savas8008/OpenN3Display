@@ -11,7 +11,8 @@ static const char *dir;
 #define FONT_NEXT fake_next
 #define FONT_SYM  fake_sym
 #define FONT_DIR  dir
-static void mlog(const char *msg) { (void)msg; }
+static char logged[200];
+static void mlog(const char *msg) { snprintf(logged, sizeof logged, "%s", msg); }
 #include "n3_osd_font.h"
 
 static const void *asked;
@@ -123,6 +124,19 @@ int main(int argc, char **argv)
         CHECK(load(&r_hd) == &r_hd);
     }
     e_hd.sheet = &hd;
+    put("n3_osd_inav_hd.n3f", 576, 1728, 0);
+    reset();
+    ours = load(&r_hd);                     /* the user's file comes before the shipped one */
+    CHECK(ours != &r_hd && strstr(logged, "user's font is in use"));
+    put("osd_inav_hd.n3f", 576, 1728, 1);
+    reset();
+    CHECK(load(&r_hd) != &r_hd && strstr(logged, "shipped font is in use"));
+    put("osd_font_off", 0, 0, 0);
+    reset();
+    CHECK(load(&r_hd) == &r_hd && strstr(logged, "switched off"));
+    char off[512];
+    snprintf(off, sizeof off, "%sosd_font_off", dir);
+    CHECK(remove(off) == 0);
     no_symbols = 1;
     reset();
     CHECK(load(&r_hd) == &r_hd && load(NULL) == NULL);
