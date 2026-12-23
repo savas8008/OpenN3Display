@@ -9,7 +9,8 @@ resources/osd/digital/default/36x54 at commit 95504dc) with its cells put in one
 device/prebuilt/analog; afterwards update SHA256SUMS.txt there.
 
 Betaflight numbers its characters differently, so BETAFLIGHT says which INAV cell shows
-the same thing. What INAV's font does not have is drawn here. Nothing comes from DJI's font.
+the same thing. What INAV's font does not have is drawn here, and so is
+the artificial horizon. Nothing comes from DJI's font.
 Needs Pillow.
 """
 
@@ -73,11 +74,26 @@ def drawn(shapes, outline=1.5):
     return Image.merge("RGBA", (colour, colour, colour, alpha))
 
 
-def betaflight_extras():
-    cells = {}
+def box(*points):
+    return drawn(lambda s: s("rectangle", points, fill=255))
 
-    def box(*points):
-        return drawn(lambda s: s("rectangle", points, fill=255))
+
+def horizon():
+    """The artificial horizon at its nine heights, 6 pixels apart, so that the step to the next cell is the same.
+
+    INAV's own is 6 pixels wide and was hardly visible on the goggles."""
+    return [box(4, 1 + 6 * i, 32, 5 + 6 * i) for i in range(9)]
+
+
+def inav_extras():
+    cells = {0x14C + i: picture for i, picture in enumerate(horizon())}
+    # The same line when the aircraft is banked more than 45 degrees: six places from left to right.
+    cells.update({0x15A + i: box(1 + 6 * i, 7, 5 + 6 * i, 47) for i in range(6)})
+    return cells
+
+
+def betaflight_extras():
+    cells = {0x80 + i: picture for i, picture in enumerate(horizon())}
 
     def ring(y, x=18, r=5):
         return drawn(lambda s: s("ellipse", (x - r, y - r, x + r, y + r), outline=255, width=2.5))
@@ -102,9 +118,6 @@ def betaflight_extras():
     cells[0x73] = drawn(lambda s: (s("ellipse", (10, 19, 26, 35), outline=255, width=2.5),
                                    s("rectangle", (1, 26, 7, 28), fill=255), s("rectangle", (29, 26, 35, 28), fill=255),
                                    s("rectangle", (17, 9, 19, 16), fill=255), s("rectangle", (17, 38, 19, 45), fill=255)))
-    # Horizon: nine heights, 6 pixels apart, so that the step to the next cell is the same.
-    for i in range(9):
-        cells[0x80 + i] = box(12, 1 + 6 * i, 24, 5 + 6 * i)
 
     # Battery use bar: one frame across all cells.
     def bar(fill=0.0, left=False, x0=-4.0, x1=W + 4.0, wall=None):
@@ -189,7 +202,7 @@ def pack(data):
 def fonts():
     with Image.open(SOURCE) as im:
         source = im.convert("RGBA")
-    inav = {c: cell(source, c) for c in range(512)}
+    inav = {c: cell(source, c) for c in range(512)} | inav_extras()
     betaflight = {c: cell(source, n) for c, n in BETAFLIGHT.items()}
     extras = betaflight_extras()
     assert not extras.keys() & betaflight.keys()

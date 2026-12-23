@@ -410,3 +410,9 @@ def test_shipped_osd_font(name: str, width: int, height: int, cells: int) -> Non
     assert all(visible(c) for c in range(0x21, 0x60))
     if name.startswith("bf"):  # 0x79 (previous lap) is empty in DJI's font too
         assert [c for c in range(1, 160) if not visible(c)] == [0x20, 0x79]
+    # The horizon has to be seen: its first version was 6 pixels wide.
+    for i in range(9):
+        code = (0x80 if name.startswith("bf") else 0x14C) + i
+        x, y = code % 16 * cw, code // 16 * ch
+        white = max(sum(p > 200 for p in pixels[((y + r) * width + x) * 4 : ((y + r) * width + x + cw) * 4 : 4]) for r in range(ch))
+        assert white >= cw * 2 // 3
