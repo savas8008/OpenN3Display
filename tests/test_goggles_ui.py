@@ -334,3 +334,25 @@ def test_aircraft_row_needs_the_checked_firmware_and_starts_on_the_saved_channel
     assert init.index("check_crash_guard()") < init.index("if (n3_firmware()) (void)row_enable();")
     start = _function(src, "row_start")
     assert start.index("load_choice();") < start.index("start_analog(")
+
+
+# ---------------------------------------------------------------- flight OSD font
+
+@pytest.mark.skipif(os.name == "nt", reason="open(O_NOFOLLOW) needs a POSIX host")
+def test_osd_font(tmp_path: Path) -> None:
+    compiler = shutil.which("gcc") or shutil.which("cc")
+    if not compiler:
+        pytest.skip("Host C compiler unavailable")
+    exe = tmp_path / "font.exe"
+    extra = os.environ.get("N3_TEST_CFLAGS", "").split()
+    subprocess.run([compiler, "-O1", "-Wall", "-Wextra", "-Werror", *extra,
+                    ROOT / "test_n3_osd_font.c", "-o", exe], check=True, timeout=90)
+    fonts = tmp_path / "fonts"
+    fonts.mkdir()
+    out = subprocess.run([exe, f"{fonts}/"], capture_output=True, text=True, timeout=30)
+    assert out.returncode == 0, out.stdout + out.stderr
+
+
+def test_osd_font_needs_the_checked_firmware() -> None:
+    init = _function(_source("mod_n3_menu.c"), "mod_n3_menu_init")
+    assert init.index("check_crash_guard()") < init.index("if (n3_firmware()) font_enable();")

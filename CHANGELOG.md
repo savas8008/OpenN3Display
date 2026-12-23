@@ -4,6 +4,7 @@ All notable changes to **OpenN3Display** are documented in this file.
 
 ## [Unreleased]
 
+- **Your own font for the INAV flight OSD (`n3_osd_font.h`, `mod_n3_menu.so`), experimental.** With `osd_inav_hd.n3f` or `osd_inav_auto.n3f` in `/data/dji/analog`, the goggles draw INAV's OSD in that font, colours included. Without a file, with a damaged one or on other firmware DJI's font stays. No font is shipped, and the app cannot make or upload the files yet. PC tests only so far.
 - **Analog in the goggles' Select Aircraft list (`n3_aircraft_row.h`, `mod_n3_menu.so`).** **Status > Switch** has one more row after DJI's aircraft, **Analog**, with a picture of an FPV camera (our own drawing, `n3_aircraft_icon.h`). It starts Analog on the saved channel, like **Settings > Analog > Start Analog**, which stays. While a linked aircraft's motors are on the row says `Analog (disarm first)` and does not start. If anything about DJI's list is not as expected, the row is left out and the list stays as DJI made it. On the goggles the first build showed its row in the list (2026-12-23); the picture, starting from the row and the refusal have offline tests only.
 
 ## [0.6.3] — (2026-12-21)

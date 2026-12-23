@@ -296,3 +296,7 @@ Merged on `dev` after v0.6.2 and tested on the PC only (ANALOG_RESEARCH §39.7).
    - [ ] Every DJI row still opens its own "switch aircraft?" question and switches to that aircraft.
    - [ ] O4 aircraft armed on the ground, props off: the row reads `Analog (disarm first)` and a press only closes the menus. After disarming it starts.
    - [ ] With `/data/local/tmp/odji/no_menu`, after a UI restart, the list is DJI's own.
+8. **User's font for the INAV flight OSD** (`n3_osd_font.h`). In `libew_gls.so` of 01.00.09.00 (SHA-256 `799c58d2…`) both INAV sheets have the sizes, format and frame count checked there, and `EwLoadResource` is imported by name. The rest is PC only so far.
+   - [ ] INAV aircraft (`osd_video_system = DJI_NATIVE`), props off, no font file: `n3_menu.log` has `Flight OSD: INAV font asked for`, and which size(s).
+   - [ ] With the files and after a restart: `the user's INAV font is in use`; every OSD element is in its place, colours are right.
+   - [ ] Without the files and after a restart, DJI's font is back.

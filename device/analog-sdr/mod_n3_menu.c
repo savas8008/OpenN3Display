@@ -14,6 +14,7 @@
  *     - Before you fly: Picture shape, Recording, Status line (analog.conf)
  *     - Test picture  : button, 6 s
  * and an Analog row at the end of Status > Switch (Select Aircraft): n3_aircraft_row.h.
+ * It also gives the INAV flight OSD the user's own font: n3_osd_font.h.
  *
  * "Start Analog" writes /data/local/tmp/odji/menu_trigger so the
  * supervisor requests guarded Analog with legacy stop/start fallback.
@@ -597,6 +598,7 @@ static void row_start(void)
     start_analog(NULL, NULL);
 }
 #include "n3_aircraft_row.h"
+#include "n3_osd_font.h"
 
 __attribute__((constructor))
 static void mod_n3_menu_init(void)
@@ -672,5 +674,6 @@ static void mod_n3_menu_init(void)
         }
     }
     if (n3_firmware()) (void)row_enable();
+    if (n3_firmware()) font_enable();
     mlog("mod_n3_menu initialized cleanly!");
 }
