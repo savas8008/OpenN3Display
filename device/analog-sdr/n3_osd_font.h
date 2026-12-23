@@ -1,15 +1,16 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /*
- * n3_osd_font.h — the user's own font for the INAV flight OSD on Goggles N3.
+ * n3_osd_font.h — the user's own font for the Betaflight and INAV flight OSD
+ * on Goggles N3.
  * Part of mod_n3_menu.c.
  *
  * libew_gls.so draws the flight controller's OSD from one picture per canvas, a sheet
  * of 16 cells a row, and gets it with EwLoadResource() from libewrte_gfx_soft.
- * That function is interposed: when DJI's INAV sheet is asked for and a valid font
+ * That function is interposed: when one of DJI's four sheets is asked for and a valid font
  * file is on the goggles, the engine gets a copy of DJI's description that points to
  * our pixels. Every other resource, and every surprise, is passed on unchanged.
  *
- * The files are made on the PC from a font_inav.png that the user has; no font is shipped:
+ * The files are made on the PC; no font is shipped:
  *   uint32 magic "N3OF", version, width, height, stream bytes, CRC-32 of the stream
  *   then the pixels as the engine's own compressed stream
  * A file is read once, when its sheet is first asked for: a new one needs a restart.
@@ -58,6 +59,8 @@ static struct font_slot {
 } font_slots[] = {
     { .symbol = "MxDisplayPortINAVHDFont",   .file = "osd_inav_hd.n3f",   .width = 576, .height = 1728 },
     { .symbol = "MxDisplayPortINAVAutoFont", .file = "osd_inav_auto.n3f", .width = 704, .height = 2112 },
+    { .symbol = "MxDisplayPortBFHDFont",     .file = "osd_bf_hd.n3f",     .width = 576, .height = 540 },
+    { .symbol = "MxDisplayPortBFAutoFont",   .file = "osd_bf_auto.n3f",   .width = 704, .height = 660 },
 };
 enum { FONT_SLOTS = sizeof font_slots / sizeof *font_slots };
 static int font_on;
@@ -70,6 +73,13 @@ static uint32_t font_crc(const uint8_t *p, size_t n)
         for (int i = 0; i < 8; i++) c = c >> 1 ^ (c & 1 ? 0xedb88320u : 0);
     }
     return ~c;
+}
+
+static void font_log(const struct font_slot *s, const char *what)
+{
+    char line[160];
+    snprintf(line, sizeof line, "Flight OSD font %s: %s", s->symbol, what);
+    mlog(line);
 }
 
 /* The checked file in memory (kept for good: the engine reads it at any time), or NULL. */
@@ -98,7 +108,7 @@ static uint8_t *font_read(const struct font_slot *s)
         free(stream);
         stream = NULL;
     }
-    if (!stream) mlog("Flight OSD font: the file is damaged or of another size, DJI's font stays");
+    if (!stream) font_log(s, "the file is damaged or of another size, DJI's font stays");
     return stream;
 }
 
@@ -109,7 +119,7 @@ static int font_build(struct font_slot *s)
     const font_sheet *sheet = entry ? entry->sheet : NULL;
     if (!sheet || sheet->magic != SHEET_MAGIC || sheet->format != 1 || sheet->width != s->width ||
         sheet->height != s->height || sheet->frames != 1 || sheet->compressed != 1) {
-        mlog("Flight OSD font: DJI's sheet is not the expected one, DJI's font stays");
+        font_log(s, "DJI's sheet is not the expected one, DJI's font stays");
         return 0;
     }
     uint8_t *stream = font_read(s);
@@ -122,7 +132,7 @@ static int font_build(struct font_slot *s)
     s->ours = *s->dji;
     s->ours.entries = &s->entry;
     s->ours.count = 1;
-    mlog("Flight OSD font: the user's INAV font is in use");
+    font_log(s, "the user's font is in use");
     return 1;
 }
 
@@ -140,7 +150,7 @@ __attribute__((visibility("default"))) void *EwLoadResource(const void *resource
         if (resource != s->dji) continue;
         if (!s->asked) {
             s->asked = 1;
-            mlog(i ? "Flight OSD: INAV font asked for, 704x2112" : "Flight OSD: INAV font asked for, 576x1728");
+            font_log(s, "asked for");
             s->ready = font_build(s);
         }
         if (s->ready) resource = &s->ours;

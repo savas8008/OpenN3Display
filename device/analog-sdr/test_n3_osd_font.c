@@ -26,13 +26,19 @@ static void *fake_next(const char *n)
     return p;
 }
 static font_frame frame = { { 1, 2, 3, 4 }, 5, 6 };
-static font_sheet hd, large;
-static font_entry e_hd = { 0, 0, &hd, 0 }, e_large = { 0, 0, &large, 0 };
-static font_resource r_hd = { &e_hd, 3, 0 }, r_large = { &e_large, 1, 0 }, other;
+static font_sheet hd, large, bf, bf_large;
+static font_entry e_hd = { 0, 0, &hd, 0 }, e_large = { 0, 0, &large, 0 },
+                  e_bf = { 0, 0, &bf, 0 }, e_bf_large = { 0, 0, &bf_large, 0 };
+static font_resource r_hd = { &e_hd, 3, 0 }, r_large = { &e_large, 1, 0 }, r_bf = { &e_bf, 1, 0 },
+                     r_bf_large = { &e_bf_large, 1, 0 }, other;
 static void *fake_sym(const char *n)
 {
     if (no_symbols) return NULL;
-    return !strcmp(n, "MxDisplayPortINAVHDFont") ? &r_hd : !strcmp(n, "MxDisplayPortINAVAutoFont") ? &r_large : NULL;
+    if (!strcmp(n, "MxDisplayPortINAVHDFont")) return &r_hd;
+    if (!strcmp(n, "MxDisplayPortINAVAutoFont")) return &r_large;
+    if (!strcmp(n, "MxDisplayPortBFHDFont")) return &r_bf;
+    CHECK(!strcmp(n, "MxDisplayPortBFAutoFont"));
+    return &r_bf_large;
 }
 static void put(const char *file, uint32_t w, uint32_t h, int harm)
 {
@@ -52,9 +58,12 @@ static const void *load(const void *r) { CHECK(EwLoadResource(r, &result) == &re
 static void reset(void)
 {
     font_sheet s = { SHEET_MAGIC, 1, 576, 1728, 0, 1, &frame, &frame, &frame, &frame, NULL, 1, "dji" };
-    hd = large = s;
+    hd = large = bf = bf_large = s;
     large.width = 704;
     large.height = 2112;
+    bf.height = 540;
+    bf_large.width = 704;
+    bf_large.height = 660;
     for (int i = 0; i < FONT_SLOTS; i++) {
         if (font_slots[i].ready) free((void *)font_slots[i].sheet.pixels);
         font_slots[i].asked = font_slots[i].ready = 0;
@@ -85,6 +94,15 @@ int main(int argc, char **argv)
     put("osd_inav_auto.n3f", 704, 2112, 0);
     reset();
     CHECK(load(&r_large) != &r_large);
+    CHECK(load(&r_bf) == &r_bf && load(&r_bf_large) == &r_bf_large); /* INAV's files are not used for them */
+    put("osd_bf_hd.n3f", 576, 540, 0);
+    put("osd_bf_auto.n3f", 704, 660, 0);
+    reset();
+    ours = load(&r_bf);
+    CHECK(ours != &r_bf);
+    CHECK(((const font_sheet *)((const font_entry *)ours->entries)->sheet)->height == 540);
+    ours = load(&r_bf_large);
+    CHECK(((const font_sheet *)((const font_entry *)ours->entries)->sheet)->height == 660);
     for (int harm = 1; harm <= 4; harm++) {
         put("osd_inav_hd.n3f", 576, 1728, harm);
         reset();
