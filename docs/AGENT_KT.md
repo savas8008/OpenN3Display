@@ -302,5 +302,6 @@ Merged on `dev` after v0.6.2 and tested on the PC only (ANALOG_RESEARCH §39.7).
    - [ ] Betaflight sheet with `osd_bf_*.n3f`: every element is in its place, colours are right. INAV with `osd_video_system = BFHDCOMPAT` sends Betaflight's codes, so it can test most symbols, not the stick overlay and the battery bar.
    - [x] INAV aircraft, shipped `n3_osd_inav_*.n3f` (build `476a9fd`, user's recording, 2026-12-23): text, units and coloured symbols are right and in place. INAV's own horizon cells were too small to see.
    - [x] The larger horizon (build `59ab1c6`, user's recording, 2026-12-23): a clear line of all 11 parts at a small bank. INAV's start logo is complete.
+   - [ ] The home arrow: green when home is straight ahead (within about 11 degrees), paler at the next two arrows on each side, white otherwise. INAV also shows the green one, blinking, when it is disarmed without a fix.
    - [ ] The horizon above 45 degrees of bank, where INAV uses the upright cells.
    - [ ] With `/data/dji/analog/osd_font_off` and after a restart, DJI's font is back.

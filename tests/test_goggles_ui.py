@@ -416,3 +416,11 @@ def test_shipped_osd_font(name: str, width: int, height: int, cells: int) -> Non
         x, y = code % 16 * cw, code // 16 * ch
         white = max(sum(p > 200 for p in pixels[((y + r) * width + x) * 4 : ((y + r) * width + x + cw) * 4 : 4]) for r in range(ch))
         assert white >= cw * 2 // 3
+    # The home arrow is green only when home is ahead. Betaflight starts at down and turns the other way.
+    for step in range(16):
+        code = 0x60 + (8 - step) % 16 if name.startswith("bf") else 0x13C + step
+        x, y = code % 16 * cw, code // 16 * ch
+        red, green, blue, alpha = pixels[((y + ch // 2) * width + x + cw // 2) * 4 :][:4]
+        assert alpha == 255
+        assert (green - red > 60) == (min(step, 16 - step) <= 2), step
+        assert step or green - red > 200

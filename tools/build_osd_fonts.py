@@ -10,7 +10,7 @@ device/prebuilt/analog; afterwards update SHA256SUMS.txt there.
 
 Betaflight numbers its characters differently, so BETAFLIGHT says which INAV cell shows
 the same thing. What INAV's font does not have is drawn here, and so is
-the artificial horizon. Nothing comes from DJI's font.
+the artificial horizon. The home arrow gets its colour here. Nothing comes from DJI's font.
 Needs Pillow.
 """
 
@@ -85,8 +85,21 @@ def horizon():
     return [box(4, 1 + 6 * i, 32, 5 + 6 * i) for i in range(9)]
 
 
-def inav_extras():
-    cells = {0x14C + i: picture for i, picture in enumerate(horizon())}
+def home_arrows(source):
+    """The 16 direction arrows. Straight ahead is green, and up to 45 degrees to each side a paler green."""
+    cells = {}
+    for i in range(16):
+        green = {0: 1.0, 1: 0.6, 2: 0.3}.get(min(i, 16 - i), 0.0)
+        r, g, b, a = cell(source, 0x13C + i).split()
+        tinted = (c.point([round(v * (1 - green * (1 - part))) for v in range(256)])
+                  for c, part in ((r, 0.0), (g, 0.92), (b, 0.2)))
+        cells[0x13C + i] = Image.merge("RGBA", (*tinted, a))
+    return cells
+
+
+def inav_extras(source):
+    cells = home_arrows(source)
+    cells.update({0x14C + i: picture for i, picture in enumerate(horizon())})
     # The same line when the aircraft is banked more than 45 degrees: six places from left to right.
     cells.update({0x15A + i: box(1 + 6 * i, 7, 5 + 6 * i, 47) for i in range(6)})
     return cells
@@ -202,8 +215,8 @@ def pack(data):
 def fonts():
     with Image.open(SOURCE) as im:
         source = im.convert("RGBA")
-    inav = {c: cell(source, c) for c in range(512)} | inav_extras()
-    betaflight = {c: cell(source, n) for c, n in BETAFLIGHT.items()}
+    inav = {c: cell(source, c) for c in range(512)} | inav_extras(source)
+    betaflight = {c: inav[n] for c, n in BETAFLIGHT.items()}
     extras = betaflight_extras()
     assert not extras.keys() & betaflight.keys()
     betaflight.update(extras)
