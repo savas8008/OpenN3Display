@@ -596,11 +596,6 @@ static void row_start(void)
     load_choice();
     start_analog(NULL, NULL);
 }
-static void row_channel(char *out, size_t size)
-{
-    load_choice();
-    snprintf(out, size, "%c%d", k_bands[g_sel_band], g_sel_ch + 1);
-}
 #include "n3_aircraft_row.h"
 
 __attribute__((constructor))

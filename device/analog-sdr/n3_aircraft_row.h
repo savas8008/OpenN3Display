@@ -12,13 +12,13 @@
  * DJI's aircraft keep their indexes, because ours comes last. Until row_enable()
  * has checked everything, all three only pass the call on.
  *
- * The includer provides row_start() and row_channel(). Class and field facts:
+ * The includer provides row_start(). Class and field facts:
  * docs/REFERENCES.md (tinkerglass).
  */
 #include <stddef.h>
 #include <stdint.h>
-#include <stdio.h>
 #include <string.h>
+#include "n3_aircraft_icon.h"
 
 #ifndef ROW_NEXT
 #include <dlfcn.h>
@@ -35,7 +35,20 @@
 /* From the list's class to the pointer through which DJI's code reaches Set */
 #define ROW_SET_POINTER 0x122610
 
+/* The UI's bitmap in memory, and the ResourcesBitmap object that a tile shows */
+#define RAW_SIZE       0x04
+#define RAW_DELAY      0x0c
+#define RAW_FRAMES     0x14
+#define BITMAP_RAW     0x28
+#define BITMAP_DELAY   0x30
+#define BITMAP_FRAMES  0x34
+#define BITMAP_SIZE    0x38
+#define BITMAP_LOADED  0x41
+
 typedef struct { void *obj, *fn; } row_slot; /* an Embedded Wizard slot, passed by value */
+typedef struct { int x, y; } row_point;
+typedef struct { row_point from, to; } row_rect;
+typedef struct { uint8_t *pixels; int step_x, step_y; } row_lock; /* the start of what a lock returns */
 
 static int   (*row_dji_size)(void *);
 static void *(*row_dji_at)(void *, int);
@@ -52,6 +65,13 @@ static struct {
     void  *close_menus;
     const void *picture_class, *status, *status_class;
 } row_ew;
+static struct { /* for the picture only: without them the row has none */
+    void *(*make)(int, row_point, row_point, int);
+    void *(*lock)(void *, int, row_rect, int, int);
+    void  (*unlock)(void *);
+    void  (*show)(void *, void *);
+    const void *bitmap_class;
+} row_bmp;
 static int row_on;
 static int row_index = -1; /* where the list last got our tile */
 
@@ -74,6 +94,32 @@ static int row_flying(void)
     return s && (row_ew.connected(s) & 0xff) && (row_ew.motors(s) & 0xff);
 }
 
+/* Draws our picture into a tile's picture value. On any surprise it stays empty. */
+static void row_draw(void *picture)
+{
+    if (!row_bmp.make || !row_bmp.lock || !row_bmp.unlock || !row_bmp.show || !row_bmp.bitmap_class)
+        return;
+    const row_point size = { ICON_W, ICON_H };
+    uint8_t *raw = row_bmp.make(0, size, (row_point){ 0, 0 }, 1); /* 0: 4 bytes a pixel */
+    if (!raw) return;
+    void *held = row_bmp.lock(raw, 0, (row_rect){ { 0, 0 }, size }, 0, 1);
+    if (!held) return;
+    row_lock to;
+    memcpy(&to, held, sizeof to);
+    int ok = to.pixels && to.step_x == 4 && to.step_y >= ICON_W * 4;
+    for (int y = 0; ok && y < ICON_H; y++)
+        for (int x = 0; x < ICON_W; x++) icon_pixel(x, y, to.pixels + (ptrdiff_t)y * to.step_y + x * 4);
+    row_bmp.unlock(held);
+    uint8_t *bitmap = ok ? row_ew.create(row_bmp.bitmap_class, NULL) : NULL;
+    if (!bitmap) return;
+    memcpy(bitmap + BITMAP_RAW, &raw, sizeof raw);
+    memcpy(bitmap + BITMAP_DELAY, raw + RAW_DELAY, 4);
+    memcpy(bitmap + BITMAP_FRAMES, raw + RAW_FRAMES, 4);
+    memcpy(bitmap + BITMAP_SIZE, raw + RAW_SIZE, 8);
+    bitmap[BITMAP_LOADED] = 1;
+    row_bmp.show(picture, bitmap);
+}
+
 /* Made again for every list: Embedded Wizard frees what no live object holds. */
 static void *row_tile(void *list, int n)
 {
@@ -85,17 +131,12 @@ static void *row_tile(void *list, int n)
         if (t && kind == KIND_AIRCRAFT) model = t;
     }
     if (!model) return NULL;
-    char text[40] = "Analog (disarm first)";
-    if (!row_flying()) {
-        char ch[8];
-        row_channel(ch, sizeof ch);
-        snprintf(text, sizeof text, "Analog %s", ch);
-    }
-    void *title = row_ew.string(text);
-    /* An empty picture: the model's would show DJI's aircraft on our row. */
+    void *title = row_ew.string(row_flying() ? "Analog (disarm first)" : "Analog");
+    /* Not the model's picture: that is one of DJI's aircraft. */
     void *picture = row_ew.create(row_ew.picture_class, NULL);
     uint8_t *tile = title && picture ? row_ew.copy_tile(model) : NULL;
     if (!tile) return NULL;
+    row_draw(picture);
     title = row_ew.share(title);
     memcpy(tile + TILE_TITLE, &title, sizeof title);
     memcpy(tile + TILE_NAME_ID, &title, sizeof title);
@@ -150,11 +191,8 @@ static int row_enable(void)
     int ok = ROW_DJI(row_dji_size, "DuStatusMenuUavSwitchItemMenuDataSource_Size");
     ok &= ROW_DJI(row_dji_at, "DuStatusMenuUavSwitchItemMenuDataSource_At");
     ok &= ROW_DJI(row_dji_set, "DuStatusMenuUavSwitchDataSource_OnSetToSetUavType");
-#define ROW_GET(field, name) do {                       \
-        void *p_ = ROW_SYM(name);                       \
-        memcpy(&row_ew.field, &p_, sizeof p_);          \
-        ok &= p_ != NULL;                               \
-    } while (0)
+#define ROW_FILL(var, name) __extension__({ void *p_ = ROW_SYM(name); memcpy(&(var), &p_, sizeof p_); p_ != NULL; })
+#define ROW_GET(field, name) (ok &= ROW_FILL(row_ew.field, name))
     ROW_GET(string, "EwNewStringAnsi");
     ROW_GET(share, "EwShareString");
     ROW_GET(create, "EwNewObjectIndirect");
@@ -168,6 +206,12 @@ static int row_enable(void)
     ROW_GET(status, "DuOSDgCommonStatus");
     ROW_GET(status_class, "__vmt_DuOSDCommonStatus");
 #undef ROW_GET
+    int drawn = ROW_FILL(row_bmp.make, "EwCreateBitmap");
+    drawn &= ROW_FILL(row_bmp.lock, "EwLockBitmap");
+    drawn &= ROW_FILL(row_bmp.unlock, "EwUnlockBitmap");
+    drawn &= ROW_FILL(row_bmp.show, "MxBindableMenuItemIndexedImageValue_OnSetBitmap");
+    drawn &= ROW_FILL(row_bmp.bitmap_class, "__vmt_ResourcesBitmap");
+    if (!drawn) mlog("Select Aircraft: missing bitmap symbol(s), the Analog row has no picture");
     void *const *list_class = ROW_SYM("__vmt_DuStatusMenuUavSwitchItemMenuDataSource");
     if (!ok || !list_class) {
         mlog("Select Aircraft: missing symbol(s), no Analog row");
