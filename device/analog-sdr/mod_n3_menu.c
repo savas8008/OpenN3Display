@@ -13,6 +13,7 @@
  *     - Channel       : 1 .. 8 (shows live MHz)
  *     - Before you fly: Picture shape, Recording, Status line (analog.conf)
  *     - Test picture  : button, 6 s
+ * and an Analog row at the end of Status > Switch (Select Aircraft): n3_aircraft_row.h.
  *
  * "Start Analog" writes /data/local/tmp/odji/menu_trigger so the
  * supervisor requests guarded Analog with legacy stop/start fallback.
@@ -590,6 +591,18 @@ static int check_crash_guard(void)
 
 #include "n3_guard.h"
 
+static void row_start(void)
+{
+    load_choice();
+    start_analog(NULL, NULL);
+}
+static void row_channel(char *out, size_t size)
+{
+    load_choice();
+    snprintf(out, size, "%c%d", k_bands[g_sel_band], g_sel_ch + 1);
+}
+#include "n3_aircraft_row.h"
+
 __attribute__((constructor))
 static void mod_n3_menu_init(void)
 {
@@ -663,5 +676,6 @@ static void mod_n3_menu_init(void)
             g_num_trees++;
         }
     }
+    if (n3_firmware()) (void)row_enable();
     mlog("mod_n3_menu initialized cleanly!");
 }

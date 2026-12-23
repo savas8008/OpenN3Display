@@ -2,6 +2,10 @@
 
 All notable changes to **OpenN3Display** are documented in this file.
 
+## [Unreleased]
+
+- **Analog in the goggles' Select Aircraft list (`n3_aircraft_row.h`, `mod_n3_menu.so`).** **Status > Switch** has one more row after DJI's aircraft, for example `Analog R5`. It starts Analog on the saved channel, like **Settings > Analog > Start Analog**, which stays. While a linked aircraft's motors are on the row says `Analog (disarm first)` and does not start. If anything about DJI's list is not as expected, the row is left out and the list stays as DJI made it. Offline tests only, not yet run on the goggles.
+
 ## [0.6.3] — (2026-12-21)
 
 - **Analog: lower glass-to-glass latency (`40–50 ms`) & stutter elimination (`s2_sdr_daemon`, `n3_analog_disp`).**

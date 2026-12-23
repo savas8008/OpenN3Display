@@ -312,3 +312,25 @@ def test_drawing_header_has_no_unused_constants() -> None:
               if len(re.findall(rf"\b{n}\b", rest)) < 2]
     assert unused == []
     assert "goggles_mv" not in head
+
+
+# ---------------------------------------------------------------- Status > Switch (Select Aircraft)
+
+def test_aircraft_row(tmp_path: Path) -> None:
+    compiler = shutil.which("gcc") or shutil.which("cc")
+    if not compiler:
+        pytest.skip("Host C compiler unavailable")
+    exe = tmp_path / "row.exe"
+    extra = os.environ.get("N3_TEST_CFLAGS", "").split()
+    subprocess.run([compiler, "-O1", "-Wall", "-Wextra", "-Werror", *extra,
+                    ROOT / "test_n3_aircraft_row.c", "-o", exe], check=True, timeout=90)
+    out = subprocess.run([exe], capture_output=True, text=True, timeout=30)
+    assert out.returncode == 0, out.stdout + out.stderr
+
+
+def test_aircraft_row_needs_the_checked_firmware_and_starts_on_the_saved_channel() -> None:
+    src = _source("mod_n3_menu.c")
+    init = _function(src, "mod_n3_menu_init")
+    assert init.index("check_crash_guard()") < init.index("if (n3_firmware()) (void)row_enable();")
+    start = _function(src, "row_start")
+    assert start.index("load_choice();") < start.index("start_analog(")

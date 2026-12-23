@@ -381,11 +381,14 @@ static int guard_resolve(void) {
     ok &= GUARD_NEXT(stock_motion, "MxPowerManagementIdleManager_OnSetGlassMotionState") != NULL;
     return ok;
 }
-static void guard_arm(void) {
+static int n3_firmware(void) {
     char model[PROP_VALUE_MAX], fw[PROP_VALUE_MAX];
     __system_property_get("ro.product.device", model);
     __system_property_get("dji.prop.external_version", fw);
-    if (strcmp(model, "e3t_zv300") || strcmp(fw, "01.00.09.00"))
+    return !strcmp(model, "e3t_zv300") && !strcmp(fw, "01.00.09.00");
+}
+static void guard_arm(void) {
+    if (!n3_firmware())
         return;
     pthread_t thread;
     if (!pthread_create(&thread, NULL, guard_loop, NULL)) {
